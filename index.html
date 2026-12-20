@@ -1118,6 +1118,7 @@
                             : semuaGeorasterPengguna.slice()),
                     opacity: 0.8,
                     resolution: 256,
+                    caching: false,
                     debugLevel: 0,
                     pane: namaPane,
                     pixelValuesToColorFn: buatPewarnaRaster(bobotLayer)
@@ -1135,10 +1136,10 @@
 
                 waktuPembaruanRaster = window.setTimeout(function () {
                     waktuPembaruanRaster = null;
-                    var pewarna = buatPewarnaRaster(ambilBobotPengguna());
-                    layerRasterPenggunaBesar.updateColors(pewarna);
-                    layerRasterPengguna.updateColors(pewarna);
-                }, 180);
+                    var bobotPengguna = ambilBobotPengguna();
+                    layerRasterPenggunaBesar.updateColors(buatPewarnaRaster(bobotPengguna.slice()));
+                    layerRasterPengguna.updateColors(buatPewarnaRaster(bobotPengguna.slice()));
+                }, 200);
             }
 
             window.perbaruiRasterBobotPengguna = perbaruiRasterBobotPengguna;
