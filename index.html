@@ -844,9 +844,10 @@
                 });
 
                 document.getElementById('tombolReset').addEventListener('click', function () {
+                    var bobotAcuanReset = [32, 28, 22, 12, 6];
                     for (var i = 1; i <= 5; i++) {
                         const slider = document.getElementById('range' + i);
-                        slider.value = slider.defaultValue; // Mengambil nilai value awal dari HTML
+                        slider.value = bobotAcuanReset[i - 1];
                     }
                     hitungTotal();
                 });
@@ -886,12 +887,21 @@
             src="https://unpkg.com/georaster-layer-for-leaflet@4.1.2/dist/georaster-layer-for-leaflet.min.js"></script>
         <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
         <script>
+            var BOBOT_ACUAN_DINORMALISASI = Object.freeze([32, 28, 22, 12, 6]);
+
             var pusatPeta = [-7.961762673244111, 110.603167177833471];
             var zoomAwal = 12;
 
             var mapPenggunaBesar = L.map('mapPenggunaBesar').setView(pusatPeta, zoomAwal);
             var mapAwal = L.map('mapAwal').setView(pusatPeta, zoomAwal);
             var mapPengguna = L.map('mapPengguna').setView(pusatPeta, zoomAwal);
+
+            mapPenggunaBesar.createPane('paneRasterPenggunaBesar');
+            mapPenggunaBesar.getPane('paneRasterPenggunaBesar').style.zIndex = 420;
+            mapAwal.createPane('paneRasterBobotAwal');
+            mapAwal.getPane('paneRasterBobotAwal').style.zIndex = 420;
+            mapPengguna.createPane('paneRasterPengguna');
+            mapPengguna.getPane('paneRasterPengguna').style.zIndex = 420;
 
             var urlBasemapEsri = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
             var opsiBasemapEsri = {
@@ -984,6 +994,8 @@
                 'Tutupan Lahan'
             ];
 
+            var waktuPembaruanRaster = null;
+
             function buatLegendaBobot(peta, judul, ambilNilai) {
                 var legenda = L.control({ position: 'bottomright' });
 
@@ -1017,9 +1029,7 @@
             }
 
             buatLegendaBobot(mapAwal, 'Bobot Acuan Jurnal', function () {
-                return [1, 2, 3, 4, 5].map(function (index) {
-                    return document.getElementById('range' + index).defaultValue;
-                });
+                return BOBOT_ACUAN_DINORMALISASI.slice();
             });
 
             var legendaBobotPenggunaBesar = buatLegendaBobot(mapPenggunaBesar, 'Bobot Pengguna', function () {
@@ -1058,13 +1068,19 @@
             var layerRasterAwal;
             var layerRasterPenggunaBesar;
             var layerRasterPengguna;
-            var semuaGeoraster;
+            var semuaGeorasterAcuan;
+            var semuaGeorasterPenggunaBesar;
+            var semuaGeorasterPengguna;
             var warnaSkor = ['#1a9641', '#a6d96a', '#ffffbf', '#fdae61', '#d7191c'];
 
-            function ambilBobotSlider(nilaiDefault) {
+            function ambilBobotAcuan() {
+                return BOBOT_ACUAN_DINORMALISASI.slice();
+            }
+
+            function ambilBobotPengguna() {
                 return [1, 2, 3, 4, 5].map(function (index) {
                     var slider = document.getElementById('range' + index);
-                    return Number(nilaiDefault ? slider.defaultValue : slider.value);
+                    return Number(slider.value);
                 });
             }
 
@@ -1092,13 +1108,18 @@
                 };
             }
 
-            function buatLayerBobot(bobot) {
+            function buatLayerBobot(bobot, namaPane) {
                 var bobotLayer = bobot.slice();
                 return new GeoRasterLayer({
-                    georasters: semuaGeoraster.slice(),
+                    georasters: namaPane === 'paneRasterBobotAwal'
+                        ? semuaGeorasterAcuan.slice()
+                        : (namaPane === 'paneRasterPenggunaBesar'
+                            ? semuaGeorasterPenggunaBesar.slice()
+                            : semuaGeorasterPengguna.slice()),
                     opacity: 0.8,
                     resolution: 256,
                     debugLevel: 0,
+                    pane: namaPane,
                     pixelValuesToColorFn: buatPewarnaRaster(bobotLayer)
                 });
             }
@@ -1108,9 +1129,16 @@
                     return;
                 }
 
-                var pewarna = buatPewarnaRaster(ambilBobotSlider(false));
-                layerRasterPenggunaBesar.updateColors(pewarna);
-                layerRasterPengguna.updateColors(pewarna);
+                if (waktuPembaruanRaster !== null) {
+                    window.clearTimeout(waktuPembaruanRaster);
+                }
+
+                waktuPembaruanRaster = window.setTimeout(function () {
+                    waktuPembaruanRaster = null;
+                    var pewarna = buatPewarnaRaster(ambilBobotPengguna());
+                    layerRasterPenggunaBesar.updateColors(pewarna);
+                    layerRasterPengguna.updateColors(pewarna);
+                }, 180);
             }
 
             window.perbaruiRasterBobotPengguna = perbaruiRasterBobotPengguna;
@@ -1138,24 +1166,32 @@
                 }
 
                 try {
-                    semuaGeoraster = await Promise.all(fileRasterParameter.map(async function (namaFile) {
-                        var urlRaster = 'data/aligned_30m/' + encodeURIComponent(namaFile);
-                        var respons = await fetch(urlRaster);
-                        if (!respons.ok) {
-                            throw new Error('Raster ' + namaFile + ' gagal dimuat (HTTP ' + respons.status + ').');
-                        }
-                        var bufferRaster = await respons.arrayBuffer();
-                        return parseGeoraster(bufferRaster);
-                    }));
+                    async function muatKumpulanRaster() {
+                        return Promise.all(fileRasterParameter.map(async function (namaFile) {
+                            var urlRaster = 'data/aligned_30m/' + encodeURIComponent(namaFile);
+                            var respons = await fetch(urlRaster);
+                            if (!respons.ok) {
+                                throw new Error('Raster ' + namaFile + ' gagal dimuat (HTTP ' + respons.status + ').');
+                            }
+                            var bufferRaster = await respons.arrayBuffer();
+                            return parseGeoraster(bufferRaster);
+                        }));
+                    }
 
-                    validasiGridRaster(semuaGeoraster);
+                    semuaGeorasterAcuan = await muatKumpulanRaster();
+                    semuaGeorasterPenggunaBesar = await muatKumpulanRaster();
+                    semuaGeorasterPengguna = await muatKumpulanRaster();
 
-                    var bobotAcuanJurnal = Object.freeze(ambilBobotSlider(true));
-                    var bobotPenggunaSaatIni = ambilBobotSlider(false);
+                    validasiGridRaster(semuaGeorasterAcuan);
+                    validasiGridRaster(semuaGeorasterPenggunaBesar);
+                    validasiGridRaster(semuaGeorasterPengguna);
 
-                    layerRasterAwal = buatLayerBobot(bobotAcuanJurnal).addTo(mapAwal);
-                    layerRasterPenggunaBesar = buatLayerBobot(bobotPenggunaSaatIni).addTo(mapPenggunaBesar);
-                    layerRasterPengguna = buatLayerBobot(bobotPenggunaSaatIni).addTo(mapPengguna);
+                    var bobotAcuanJurnal = Object.freeze(ambilBobotAcuan());
+                    var bobotPenggunaSaatIni = ambilBobotPengguna();
+
+                    layerRasterAwal = buatLayerBobot(bobotAcuanJurnal, 'paneRasterBobotAwal').addTo(mapAwal);
+                    layerRasterPenggunaBesar = buatLayerBobot(bobotPenggunaSaatIni, 'paneRasterPenggunaBesar').addTo(mapPenggunaBesar);
+                    layerRasterPengguna = buatLayerBobot(bobotPenggunaSaatIni, 'paneRasterPengguna').addTo(mapPengguna);
 
                     var batasRaster = layerRasterAwal.getBounds();
                     mapAwal.fitBounds(batasRaster);
